@@ -70,18 +70,23 @@ def render_sidebar(on_refresh_callback) -> None:
             st.markdown(
                 """
                 **Методология расчёта показателей:**
-                
-                **CPA (Cost Per Action)** — отношение рекламного бюджета к числу целевых конверсий. Отражает фактическую стоимость привлечения клиента.
-                
-                **ROAS (Return on Ad Spend)** — рентабельность инвестиций в рекламу (отношение выручки к затратам). Значение выше `1.0` подтверждает окупаемость канала.
-                
-                **Чистая прибыль (Net Profit)** — разница между валовой выручкой от кампании и расходами на закупку трафика.
+
+                **CPA (Cost Per Action)** — рекламные расходы на одну целевую
+                конверсию. Показатель отражает её среднюю стоимость.
+
+                **ROAS (Return on Ad Spend)** — отношение выручки к рекламным
+                расходам. Значение выше `1.0` не доказывает прибыльность после
+                учёта себестоимости, комиссий, налогов и других расходов.
+
+                **Ad Contribution** — разность выручки кампании и рекламных
+                расходов. Это упрощённый показатель, а не бухгалтерская
+                прибыль.
                 """
             )
 
 
 def render_status_bar(api_ok: bool, db_ok: bool) -> None:
-    """Отображает компактный индикатор состояния сервисов в правой части шапки."""
+    """Показывает состояние сервисов в правой части шапки."""
     api_dot = "dot-online" if api_ok else "dot-offline"
     api_text = "Активен" if api_ok else "Недоступен"
 
@@ -106,7 +111,7 @@ def render_status_bar(api_ok: bool, db_ok: bool) -> None:
 
 
 def build_profit_chart(df: "pd.DataFrame"):
-    """Строит высококонтрастный график чистой прибыли и ROAS."""
+    """Строит график Ad Contribution и ROAS."""
     text_color = "#F8FAFC"
     grid_color = "#334155"
     bg_color = "#1E293B"
@@ -115,14 +120,14 @@ def build_profit_chart(df: "pd.DataFrame"):
     fig = px.bar(
         df,
         x="campaign_name",
-        y="net_profit",
+        y="ad_contribution",
         color="roas",
         text_auto=",.0f",
         color_continuous_scale=color_scale,
-        title="Финансовый результат и рентабельность (ROAS) по кампаниям",
+        title="Остаток выручки после рекламы и ROAS по кампаниям",
         labels={
             "campaign_name": "Рекламная кампания",
-            "net_profit": "Чистая прибыль ($)",
+            "ad_contribution": "Выручка минус рекламные расходы ($)",
             "roas": "ROAS",
         },
     )
@@ -146,7 +151,7 @@ def build_profit_chart(df: "pd.DataFrame"):
             linecolor=grid_color,
         ),
         yaxis=dict(
-            title="Чистая прибыль ($)",
+            title="Выручка минус рекламные расходы ($)",
             title_font=dict(color=text_color),
             tickfont=dict(color=text_color),
             gridcolor=grid_color,
@@ -162,7 +167,7 @@ def build_profit_chart(df: "pd.DataFrame"):
 
 
 def build_cpa_chart(df: "pd.DataFrame"):
-    """Строит горизонтальный график стоимости целевого действия (CPA)."""
+    """Строит горизонтальный график CPA."""
     text_color = "#F8FAFC"
     grid_color = "#334155"
     bg_color = "#1E293B"

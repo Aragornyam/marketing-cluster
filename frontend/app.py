@@ -3,6 +3,7 @@ import pandas as pd
 import requests
 import streamlit as st
 from sqlalchemy import create_engine, text
+from sqlalchemy.engine import URL
 
 from ui_components import (
     apply_styles,
@@ -20,11 +21,18 @@ st.set_page_config(
 )
 
 API_URL = os.getenv("API_URL", "http://backend_service:8000")
-DB_USER = os.getenv("DB_USER", "postgres")
-DB_PASS = os.getenv("DB_PASS", "postgres")
-DB_HOST = os.getenv("DB_HOST", "localhost")
-DB_NAME = os.getenv("DB_NAME", "postgres")
-DB_URL = f"postgresql://{DB_USER}:{DB_PASS}@{DB_HOST}/{DB_NAME}"
+DB_USER = os.environ["DB_USER"]
+DB_PASS = os.environ["DB_PASS"]
+DB_HOST = os.getenv("DB_HOST", "postgres")
+DB_NAME = os.getenv("DB_NAME", "marketing_db")
+DB_URL = URL.create(
+    "postgresql+psycopg2",
+    username=DB_USER,
+    password=DB_PASS,
+    host=DB_HOST,
+    port=int(os.getenv("DB_PORT", "5432")),
+    database=DB_NAME,
+)
 
 if "operation_status" not in st.session_state:
     st.session_state["operation_status"] = None
@@ -56,7 +64,7 @@ def fetch_raw_stats():
 def fetch_datamart():
     try:
         engine = get_db_engine()
-        query = text("SELECT * FROM campaign_roi_mart ORDER BY net_profit DESC")
+        query = text("SELECT * FROM campaign_roi_mart ORDER BY ad_contribution DESC")
         with engine.connect() as conn:
             df = pd.read_sql(query, conn)
         return df, True
@@ -79,8 +87,8 @@ header_left, header_right = st.columns([2, 1])
 with header_left:
     st.title("Панель управления маркетинговыми данными")
     st.caption(
-        "Контроль потоков данных рекламных кабинетов, управление регламентными ETL-процессами "
-        "и анализ коммерческой эффективности кампаний."
+        "Управление синтетическими данными, запуск ETL-процессов "
+        "и сравнительный анализ эффективности рекламных кампаний."
     )
 with header_right:
     render_status_bar(api_ok=api_ok, db_ok=db_mart_ok)
@@ -94,15 +102,19 @@ with col_import:
     with st.container(border=True):
         st.markdown("**Импорт первичной статистики (`marketing_metrics`)**")
         st.caption(
-            "Загрузка пакета сырых событий по активным рекламным кампаниям (показы, клики, затраты, конверсии)."
+            "Генерация синтетических записей с показами, кликами, "
+            "затратами и конверсиями."
         )
         if st.button("Загрузить новые метрики", use_container_width=True):
-            with st.spinner("Выполняется приём данных от источника..."):
+            with st.spinner("Генерируются синтетические записи..."):
                 try:
                     res = requests.post(f"{API_URL}/load_data", timeout=10)
                     if res.status_code == 200:
                         clear_data_cache()
-                        msg = res.json().get("message", "Пакет сырых данных успешно записан в хранилище.")
+                        msg = res.json().get(
+                            "message",
+                            "Пакет сырых данных успешно записан в хранилище.",
+                        )
                         st.session_state["operation_status"] = ("success", f"Импорт завершён: {msg}")
                         st.rerun()
                     else:
@@ -120,16 +132,23 @@ with col_etl:
     with st.container(border=True):
         st.markdown("**Агрегация аналитической витрины (`campaign_roi_mart`)**")
         st.caption(
-            "Запуск ETL-трансформации: сведение затрат и выручки, пересчёт коэффициентов CPA, ROAS и чистой прибыли."
+            "Агрегация затрат, выручки, показов, кликов и конверсий; "
+            "расчёт ROAS, CPA и остатка выручки после рекламы."
         )
-        if st.button("Пересчитать витрину данных (ETL)", type="primary", use_container_width=True):
+        if st.button(
+            "Пересчитать витрину данных (ETL)", type="primary", use_container_width=True
+        ):
             with st.spinner("Расчёт агрегированных показателей..."):
                 try:
                     res = requests.post(f"{API_URL}/build_datamart", timeout=15)
                     if res.status_code == 200:
                         clear_data_cache()
-                        msg = res.json().get("message", "Витрина campaign_roi_mart успешно обновлена.")
-                        st.session_state["operation_status"] = ("success", f"ETL-процесс выполнен: {msg}")
+                        msg = res.json().get(
+                            "message", "Витрина campaign_roi_mart успешно обновлена."
+                        )
+                        st.session_state["operation_status"] = (
+                            "success", f"ETL-процесс выполнен: {msg}"
+                        )
                         st.rerun()
                     else:
                         st.session_state["operation_status"] = (
@@ -163,53 +182,68 @@ with m1:
 
 has_mart_data = (
     not df_mart.empty
-    and {"net_profit", "roas", "cpa", "campaign_name"}.issubset(df_mart.columns)
+    and {
+        "ad_contribution", "roas", "cpa", "campaign_name", "spend", "revenue", "conversions"
+    }.issubset(df_mart.columns)
 )
 
 if has_mart_data:
-    total_profit = df_mart["net_profit"].sum()
-    avg_roas = df_mart["roas"].mean()
-    avg_cpa = df_mart["cpa"].mean()
+    total_ad_contribution = df_mart["ad_contribution"].sum()
+    total_spend = df_mart["spend"].sum()
+    total_revenue = df_mart["revenue"].sum()
+    total_conversions = df_mart["conversions"].sum()
+    portfolio_roas = total_revenue / total_spend if total_spend else 0
+    portfolio_cpa = total_spend / total_conversions if total_conversions else 0
     top_campaign = str(df_mart.iloc[0]["campaign_name"])
 
     with m2:
         st.metric(
-            label="Суммарная чистая прибыль",
-            value=f"${total_profit:,.2f}".replace(",", " "),
+            label="Остаток выручки после рекламы",
+            value=f"${total_ad_contribution:,.2f}".replace(",", " "),
             delta=f"Активных кампаний: {len(df_mart)}",
             delta_color="off",
         )
     with m3:
         st.metric(
-            label="Средний ROAS по портфелю",
-            value=f"{avg_roas:.2f}x",
-            delta="Рентабельно" if avg_roas >= 1.0 else "Ниже окупаемости",
-            delta_color="normal" if avg_roas >= 1.0 else "inverse",
+            label="ROAS по всему портфелю",
+            value=f"{portfolio_roas:.2f}x",
+            delta="Суммарная выручка / суммарные рекламные расходы",
+            delta_color="off",
         )
     with m4:
         st.metric(
-            label="Средний CPA / Лидер прибыли",
-            value=f"${avg_cpa:,.2f}".replace(",", " "),
+            label="CPA по всему портфелю",
+            value=f"${portfolio_cpa:,.2f}".replace(",", " "),
             delta=f"Лидер: {top_campaign}",
             delta_color="off",
         )
 else:
     with m2:
-        st.metric("Суммарная чистая прибыль", "—", "Нет данных витрины", delta_color="off")
+        st.metric(
+            "Остаток выручки после рекламы", "—", "Нет данных витрины",
+            delta_color="off"
+        )
     with m3:
-        st.metric("Средний ROAS по портфелю", "—", "Требуется расчёт ETL", delta_color="off")
+        st.metric(
+            "ROAS по всему портфелю", "—", "Требуется расчёт ETL", delta_color="off"
+        )
     with m4:
-        st.metric("Средний CPA / Лидер прибыли", "—", "Требуется расчёт ETL", delta_color="off")
+        st.metric(
+            "CPA по всему портфелю", "—", "Требуется расчёт ETL", delta_color="off"
+        )
 
 st.divider()
 
 
-st.markdown("#### Эффективность рекламных кампаний (A/B-анализ площадок)")
+st.markdown(
+    "#### Сравнительный анализ эффективности рекламных кампаний"
+)
 
 if not db_mart_ok:
     st.info(
         "Витрина `campaign_roi_mart` ещё не инициализирована в базе данных. "
-        "Загрузите первичные метрики и запустите пересчёт витрины данных (ETL)."
+        "Загрузите первичные метрики и запустите "
+        "пересчёт витрины данных (ETL)."
     )
 elif df_mart.empty:
     st.warning(
@@ -230,16 +264,16 @@ else:
         sort_by = st.selectbox(
             "Сортировка данных",
             options=[
-                "Чистая прибыль (по убыванию)",
-                "Рентабельность ROAS (по убыванию)",
-                "Стоимость привлечения CPA (по возрастанию)",
+                "Остаток выручки после рекламы (по убыванию)",
+                "ROAS (по убыванию)",
+                "CPA (по возрастанию)",
             ],
         )
 
     df_filtered = df_mart[df_mart["campaign_name"].isin(selected)].copy()
-    if sort_by == "Чистая прибыль (по убыванию)":
-        df_filtered = df_filtered.sort_values("net_profit", ascending=False)
-    elif sort_by == "Рентабельность ROAS (по убыванию)":
+    if sort_by == "Остаток выручки после рекламы (по убыванию)":
+        df_filtered = df_filtered.sort_values("ad_contribution", ascending=False)
+    elif sort_by == "ROAS (по убыванию)":
         df_filtered = df_filtered.sort_values("roas", ascending=False)
     else:
         df_filtered = df_filtered.sort_values("cpa", ascending=True)
@@ -268,14 +302,16 @@ else:
         st.markdown("##### Детализированная ведомость по кампаниям")
         col_config = {
             "campaign_name": st.column_config.TextColumn("Рекламная кампания"),
-            "net_profit": st.column_config.NumberColumn("Чистая прибыль ($)", format="$%.2f"),
+            "ad_contribution": st.column_config.NumberColumn(
+                "Остаток выручки после рекламы ($)", format="$%.2f"
+            ),
             "roas": st.column_config.NumberColumn("ROAS (коэфф.)", format="%.2fx"),
             "cpa": st.column_config.NumberColumn("CPA ($)", format="$%.2f"),
-            "total_spend": st.column_config.NumberColumn("Затраты ($)", format="$%.2f"),
-            "total_revenue": st.column_config.NumberColumn("Выручка ($)", format="$%.2f"),
-            "total_conversions": st.column_config.NumberColumn("Конверсии", format="%d"),
-            "total_clicks": st.column_config.NumberColumn("Клики", format="%d"),
-            "total_impressions": st.column_config.NumberColumn("Показы", format="%d"),
+            "spend": st.column_config.NumberColumn("Рекламные расходы ($)", format="$%.2f"),
+            "revenue": st.column_config.NumberColumn("Выручка ($)", format="$%.2f"),
+            "conversions": st.column_config.NumberColumn("Конверсии", format="%d"),
+            "clicks": st.column_config.NumberColumn("Клики", format="%d"),
+            "impressions": st.column_config.NumberColumn("Показы", format="%d"),
         }
 
         st.dataframe(
